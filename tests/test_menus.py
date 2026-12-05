@@ -204,6 +204,46 @@ def test_the_item_min_width_opens_up_the_menu(window):
     assert menu.actionGeometry(enabled).width() >= 200
 
 
+
+# -- separators -------------------------------------------------------------
+
+
+def separator_rows(menu, above, below):
+    """The rows of a grab between two items, down the middle of the menu."""
+    image = menu.grab().toImage()
+    top = menu.actionGeometry(above).bottom() + 1
+    bottom = menu.actionGeometry(below).top() - 1
+    x = image.width() // 2
+    return image, [(y, image.pixelColor(x, y)) for y in range(top, bottom + 1)]
+
+
+def test_a_separator_is_one_gray_line(dark_desktop, qtbot):
+    """On a dark desktop Fusion's own separator, left to itself, is a
+    near-black line over one a shade lighter than the window: barely there.
+    The sheet draws one line in the gray of the drop-down's border."""
+    menu = offscreen(QMenu())
+    qtbot.addWidget(menu)
+    above = menu.addAction("Above")
+    menu.addSeparator()
+    below = menu.addAction("Below")
+    apply_menus(menu)
+    open_menu(menu)
+
+    image, rows = separator_rows(menu, above, below)
+    lines = [y for y, color in rows if color != dark_desktop]
+    assert len(lines) == 1, [(y, color.name()) for y, color in rows]
+    (line,) = lines
+    assert image.pixelColor(image.width() // 2, line) == GRAY
+    # Room on both sides of it, and inset from the drop-down's edges.
+    assert lines[0] - rows[0][0] >= 4 and rows[-1][0] - lines[0] >= 4
+    assert image.pixelColor(4, line) == dark_desktop
+    assert image.pixelColor(image.width() - 5, line) == dark_desktop
+
+
+def test_the_separator_is_the_divider_color():
+    assert DIVIDER_COLOR in rule(menu_style(), "QMenu::separator")
+
+
 # -- selection colors -------------------------------------------------------
 
 

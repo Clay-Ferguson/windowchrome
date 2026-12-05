@@ -10,7 +10,7 @@ This package does seven unrelated things for a PyQt6 application on Linux:
 4. **A toggle switch** (§11) — a track with a sliding knob, to put where a check box would have gone. A widget you construct rather than a style you apply, and self-contained in the same way.
 5. **Check boxes** (§12) with an enlarged indicator, keeping the tick Qt draws. A style rather than a stylesheet, for the reason §12 gives. Per box, opt-in, and self-contained in the same way.
 6. **A title bar and window frame** (§13) drawn by the app itself — a navy title bar and a gray border in place of the system's. One call per top-level window, opt-in, and self-contained in the same way.
-7. **Menus** (§14): a menu bar and drop-downs with a light gray edge where Fusion draws a near-black one, and room around each item. Per menu bar, opt-in, and self-contained in the same way.
+7. **Menus** (§14): a menu bar and drop-downs with a light gray edge and separators where Fusion draws near-black ones, and room around each item. Per menu bar, opt-in, and self-contained in the same way.
 
 None of them needs a setup call, an ordering rule around `QApplication`, or any particular platform. Written for an AI agent integrating it into an existing app: §3 covers installation, and each of §5, §9, §10, §11, §12, §13 and §14 is self-contained.
 
@@ -381,7 +381,7 @@ What a test can reach is checked in `tests/test_frame.py`: `resize_edges()` (pur
 
 ## 14. Menus
 
-Under Fusion on a dark palette, the line along the bottom of the menu bar and the edge round each drop-down come out near-black, and vanish against the window behind them; the items are packed at the bare height of their text. `menu_style()` returns a Qt stylesheet that draws them with a light gray edge and room around each item, and `apply_menus()` puts it on a menu bar:
+Under Fusion on a dark palette, the line along the bottom of the menu bar, the edge round each drop-down and the separator lines inside one come out near-black, and vanish against the window behind them; the items are packed at the bare height of their text. `menu_style()` returns a Qt stylesheet that draws the edges and separators in a light gray, with room around each item, and `apply_menus()` puts it on a menu bar:
 
 ```python
 from windowchrome import apply_menus
@@ -410,7 +410,7 @@ Only the parts an app may make its own, all keyword arguments:
 
 Colors take a `QColor` or a string. A string goes into the sheet as written, so `"#9e4b2e"`, `"rgba(158, 75, 46, 56)"` and `"palette(highlight)"` all work. A `QColor` is written out as `rgba(…)`, keeping its alpha (`QColor.name()` would drop it, and a hover wash depends on it). An app that leaves the colors out follows the desktop's highlight, as its unstyled menus did.
 
-Everything else is the shared look, not an argument: `DIVIDER_BORDER`, the padding (`MENU_BAR_PADDING` `2px 4px`, `MENU_BAR_ITEM_PADDING` `6px 14px`, `MENU_PADDING` `6px 0`, `MENU_ITEM_PADDING` `8px 22px`) and `MENU_ITEM_MIN_WIDTH` (200px).
+Everything else is the shared look, not an argument: `DIVIDER_BORDER`, the padding (`MENU_BAR_PADDING` `2px 4px`, `MENU_BAR_ITEM_PADDING` `6px 14px`, `MENU_PADDING` `6px 0`, `MENU_ITEM_PADDING` `8px 22px`, `MENU_SEPARATOR_MARGIN` `6px 12px`), and `MENU_ITEM_MIN_WIDTH` (200px).
 
 ### Things that are deliberate
 
@@ -420,6 +420,7 @@ Everything else is the shared look, not an argument: `DIVIDER_BORDER`, the paddi
 - **The `min-width` is on the item, not the menu.** It is what opens a gap between a label and its right-aligned shortcut, which otherwise sit almost touching ("Undo Cut Ctrl+Z"). A width on `QMenu` widens the frame but leaves the items, and their highlight, at their natural width.
 - **The highlight is `QMenu::item:selected:enabled`.** A disabled item the mouse is over is left exactly as it was. The obvious alternative, a `:disabled:selected` rule clearing the background, is not enough: measured, it cleared the background but the text kept the `:selected` rule's color, so a hovered disabled item turned bright as if it could be chosen.
 - **The defaults are `palette()` references, not colors read at call time.** Qt resolves `palette(highlight)` and `palette(window)` against the widget's palette when it is polished, so the menus follow the palette the app actually runs with.
+- **A separator is a 1px line in `DIVIDER_COLOR`, the gray of the drop-down's border.** A drop-down painted from the sheet (it is, because it has a border) draws a separator with no rule of its own as Fusion's sunken pair — a near-black line over one a shade lighter than the window — which on a dark palette can barely be seen, with no room above or below it. The items' text color was tried first and was too bright for a divider. The line is inset `MENU_SEPARATOR_MARGIN` from the sides and has the same room above and below.
 - **The gray is pinned, not derived.** It has to read against a light surface and a dark one alike; a color derived from the palette suits one of them. `DIVIDER_BORDER` (`1px solid #9a9a9a`) and `DIVIDER_COLOR` are exported so that a host's other lines — under a header, above a status bar or a footer — are the same gray without a second copy of it.
 
 ### What the stylesheet asks of a host
@@ -434,4 +435,4 @@ Everything else is the shared look, not an argument: `DIVIDER_BORDER`, the paddi
 - **Offscreen Fusion's palette is light**, so its own bar line there is a soft gray (`#d6d6d6`), not the near-black one. The dark case sets the *application* palette for the length of one test and puts it back, for the reason under "What the stylesheet asks of a host".
 - **Offscreen Fusion never lets a disabled item become the active one** (`SH_Menu_AllowActiveAndDisabled` answers 0), so a test that hovers a disabled item and checks it is not highlighted passes without testing anything. The test gives its menu a parented `QProxyStyle` answering 1, and asserts the disabled action really is active before looking at the pixels.
 
-Both checks above — one line, not two; a hovered disabled item left alone — fail when the rule they guard is taken out.
+The checks above — one line, not two; a hovered disabled item left alone; one gray separator line — fail when the rule they guard is taken out.

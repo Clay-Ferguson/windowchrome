@@ -75,6 +75,7 @@ from .menus import (
     MENU_ITEM_MIN_WIDTH,
     MENU_ITEM_PADDING,
     MENU_PADDING,
+    MENU_SEPARATOR_MARGIN,
     apply_menus,
     menu_style,
 )
@@ -111,6 +112,7 @@ __all__ = [
     "MENU_ITEM_MIN_WIDTH",
     "MENU_ITEM_PADDING",
     "MENU_PADDING",
+    "MENU_SEPARATOR_MARGIN",
     "MIN_SCROLLBAR_EXTENT",
     "RADIO_BORDER_WIDTH",
     "RADIO_INDICATOR_SIZE",

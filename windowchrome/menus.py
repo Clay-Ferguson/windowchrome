@@ -16,9 +16,10 @@ from __future__ import annotations
 from PyQt6.QtGui import QColor
 
 # The light gray of every line the apps draw across or round a window's
-# contents — under the menu bar, round a drop-down, above a status bar — in
-# place of Fusion's near-black. Pinned rather than derived from the palette,
-# because it has to read against a light surface and a dark one alike.
+# contents — under the menu bar, round a drop-down and between its groups of
+# items, above a status bar — in place of Fusion's near-black. Pinned rather
+# than derived from the palette, because it has to read against a light
+# surface and a dark one alike.
 DIVIDER_COLOR = "#9a9a9a"
 DIVIDER_BORDER = f"1px solid {DIVIDER_COLOR}"
 
@@ -28,6 +29,10 @@ MENU_BAR_PADDING = "2px 4px"
 MENU_BAR_ITEM_PADDING = "6px 14px"
 MENU_PADDING = "6px 0"
 MENU_ITEM_PADDING = "8px 22px"
+
+# Room above and below a separator line in a drop-down, and its inset from
+# the drop-down's sides.
+MENU_SEPARATOR_MARGIN = "6px 12px"
 
 # The narrowest an item in a drop-down is drawn, in pixels. It is what opens
 # a gap between a label and its right-aligned shortcut, which otherwise sit
@@ -82,6 +87,12 @@ def menu_style(
     the frame but leaves the items, and their highlight, at their natural
     width.
 
+    A separator is a 1px line in `DIVIDER_COLOR`, the gray of the drop-down's
+    own border. Without a rule of its own, a drop-down painted from the sheet
+    falls back to Fusion's sunken separator, a near-black line over one a
+    shade lighter than the window, which on a dark palette can barely be
+    seen; and it gets no room above or below.
+
     `point_size` sets the font of the bar and its menus, and is left to the
     widgets' own font when omitted.
     """
@@ -112,6 +123,11 @@ def menu_style(
             background: transparent;
         }}
         QMenu::item:selected:enabled {{ {selected} }}
+        QMenu::separator {{
+            height: 1px;
+            margin: {MENU_SEPARATOR_MARGIN};
+            background: {DIVIDER_COLOR};
+        }}
     """
 
 
