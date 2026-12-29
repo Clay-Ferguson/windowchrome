@@ -539,10 +539,14 @@ class WindowFrame(QObject):
         self._resizing = False
 
         was_visible = window.isVisible()
-        # Before the flag change, which recreates the native window: it must
-        # be created with an alpha channel for the corners to be transparent.
         window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         window.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        if window.windowHandle() is not None:
+            # The native window exists already, usually because the window has
+            # been shown, and was made without an alpha channel. The flag
+            # change keeps it, and the corners would come out black, so it is
+            # destroyed here and the next show() makes a new one.
+            window.destroy()
 
         self.border = _Border(window, colors.border)
         self.border.lower()
@@ -550,7 +554,6 @@ class WindowFrame(QObject):
 
         window.installEventFilter(self)
         self._update_geometry()
-        # Changing the window flags hides a window that was already showing.
         if was_visible:
             window.show()
         self._hook_window()
@@ -687,6 +690,11 @@ def apply_frame(
     Call it once, before the window is first shown; calling it again hands
     back the frame already there. Returns the `WindowFrame`, which a host
     needs only to change colors later or reach the title bar.
+
+    A window that is already showing, as the one `show_markdown()` returns
+    is, can be framed too: it is hidden and shown again on a new native
+    window, so anything holding on to its old `windowHandle()` has to ask for
+    it again.
 
     `minimize` and `maximize` say which of those buttons to show, the close
     button always being there. Both default to on, except on a QDialog

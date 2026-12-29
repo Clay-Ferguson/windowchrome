@@ -166,6 +166,44 @@ def test_applying_twice_hands_back_the_same_frame(qapp, shown):
     assert apply_frame(window) is frame
 
 
+def framed_while_showing(shown, window):
+    """Frame a window after it is shown, and return the QWindow it had before."""
+    shown(window, SIZE.width(), SIZE.height())
+    before = window.windowHandle()
+    assert before is not None
+    apply_frame(window)
+    return before
+
+
+def test_a_window_already_showing_gets_a_new_native_window(qapp, shown):
+    """The one it was shown on has no alpha channel, so on Wayland its corners
+    came out black. Offscreen paints them right either way, so what is checked
+    is that the old native window is not kept."""
+    window = QWidget()
+    before = framed_while_showing(shown, window)
+    assert window.isVisible()
+    assert window.windowHandle().isVisible()
+    assert window.windowHandle() is not before
+
+
+def test_the_resize_zones_follow_to_the_new_native_window(qapp, shown):
+    window = QWidget()
+    framed_while_showing(shown, window)
+    move = mouse(QEvent.Type.MouseMove, QPoint(1, 150))
+    QApplication.sendEvent(window.windowHandle(), move)
+    assert window.windowHandle().cursor().shape() == Qt.CursorShape.SizeHorCursor
+
+
+def test_a_window_showing_without_a_system_frame_stays_on_screen(qapp, shown):
+    """It is frameless already, so the flag change does nothing to it."""
+    window = QWidget()
+    window.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+    before = framed_while_showing(shown, window)
+    assert window.isVisible()
+    assert window.windowHandle().isVisible()
+    assert window.windowHandle() is not before
+
+
 def test_the_layout_sits_below_the_title_bar_and_inside_the_border(qapp, shown):
     window, frame = framed(shown)
     height = frame.title_bar.height()

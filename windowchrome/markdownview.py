@@ -2,8 +2,8 @@
 
 Qt renders markdown itself — `QTextBrowser.setMarkdown()` and
 `setSource(url, MarkdownResource)` handle headings, tables, fenced code,
-blockquotes, task lists, links and images — so nothing here parses markdown,
-styles it, or modifies it. No markdown package is a dependency.
+blockquotes, task lists, links and images — so nothing here renders markdown
+or styles the result. No markdown package is a dependency.
 
 **This view never modifies the document it is showing.** That is a deliberate
 constraint rather than an accident of what was needed. An earlier version
@@ -12,12 +12,14 @@ heading, a color onto every link, a background onto every code block — and
 several hundred such changes to a document Qt is laying out incrementally
 stops the layout part way through: everything past that point keeps a height
 of zero, and a whole run of paragraphs renders as a band of blank space with
-the text present but invisible. Qt has a way to batch changes safely, but the
-better answer was to stop making them. What is left is two things Qt asks a
-subclass to provide anyway:
+the text present but invisible. Batching the changes into one edit block makes
+that rarer but does not cure it (README §5), so the answer is to make none.
+What is left is two things Qt asks a subclass to provide anyway:
 
 - `loadResource()` — where Qt asks for an image and we hand back one already
-  scaled to fit. It is the documented extension point for exactly this.
+  scaled to fit, and where it asks for the markdown and we hand back a copy
+  with a spacer above each heading (`space_headings()`). It is the documented
+  extension point for exactly this, and it runs *before* there is a document.
 - link handling — `setOpenLinks(False)` plus an `anchorClicked` handler, so a
   `#fragment` scrolls, a relative `.md` opens in place, and nothing reaches
   `setSource()` that is not an existing local file.
@@ -59,6 +61,24 @@ _SLUG_STRIP = re.compile(r"[^\w\- ]", re.UNICODE)
 # `set_markdown()` without being re-applied, and leaves `isModified()` false.
 DOCUMENT_MARGIN = 20
 
+# A paragraph holding one non-breaking space: a line of its own that looks
+# empty. Qt gives a heading no margin at all, so without this it sits hard
+# under the paragraph above it. The height is one line of the view's font. A
+# lower one was tried as a `<div>` and a `<p>` with a small font size, and Qt
+# showed no space at all; it ignores a default stylesheet for markdown too.
+HEADING_SPACER = "&nbsp;"
+
+# "## Heading". Up to three spaces may come first; four make it code.
+_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|\r?$)")
+
+# The line that opens a fenced code block, which may be the first line of a
+# list item. After backticks the rest may hold no backtick: "```x```" on one
+# line is inline code, and opens nothing.
+_FENCE = re.compile(
+    r" {0,3}(?P<items>(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)"
+    r"(?P<fence>`{3,}(?=[^`]*$)|~{3,})"
+)
+
 
 def heading_slug(text: str) -> str:
     """GitHub's anchor slug for one heading, from its *rendered* text.
@@ -90,6 +110,39 @@ def heading_slugs(texts: list[str]) -> list[str]:
         seen[slug] = count + 1
         slugs.append(f"{slug}-{count}" if count else slug)
     return slugs
+
+
+def space_headings(text: str) -> str:
+    """`text` with `HEADING_SPACER` above each heading but one that starts it.
+
+    This changes the markdown before Qt sees it, and never the rendered
+    document, which is what makes it safe: see the module docstring.
+
+    A `#` line inside a fenced code block is a comment, not a heading, and
+    text put there would show, so fences are followed. Headings written by
+    underlining them with `===` or `---` are left as they are.
+    """
+    lines: list[str] = []
+    fence = ""  # the marks that opened the code block we are in, if any
+    indent = 0  # how far in its closing marks may be
+    started = False
+    for line in text.split("\n"):
+        if fence:
+            marks = line.strip()
+            if (
+                len(marks) >= len(fence)
+                and not marks.strip(fence[0])
+                and len(line) - len(line.lstrip(" ")) <= indent
+            ):
+                fence = ""
+        elif opening := _FENCE.match(line):
+            fence = opening["fence"]
+            indent = 3 + (opening.start("fence") if opening["items"] else 0)
+        elif started and _HEADING.match(line):
+            lines += ["", HEADING_SPACER, ""]
+        started = started or bool(line.strip())
+        lines.append(line)
+    return "\n".join(lines)
 
 
 class MarkdownView(QTextBrowser):
@@ -160,7 +213,7 @@ class MarkdownView(QTextBrowser):
             self.document().setBaseUrl(base)
         else:
             self._base_url = QUrl()
-        self.setMarkdown(text)
+        self.setMarkdown(space_headings(text))
 
     def document_title(self) -> str:
         """The first H1, or "" — `historyTitle()` is empty for markdown."""
@@ -218,10 +271,13 @@ class MarkdownView(QTextBrowser):
             return True
         return False
 
-    # -- images -------------------------------------------------------------
+    # -- what Qt asks for ---------------------------------------------------
 
     def loadResource(self, rtype: int, name: QUrl): 
-        """Hand the layout an image that already fits.
+        """Hand Qt markdown with room above its headings, and images that fit.
+
+        `setSource` asks here for the markdown file itself, on every load and
+        on `backward()`, so spacing the headings here reaches all of them.
 
         Qt does not read image files itself: it asks for them here, during
         layout and before the first paint, and lays out whatever comes back at
@@ -234,6 +290,12 @@ class MarkdownView(QTextBrowser):
         QByteArray rather than an image; decoding them here is not optional.
         """
         data = super().loadResource(rtype, name)
+        if rtype == QTextDocument.ResourceType.MarkdownResource.value:
+            if not isinstance(data, QByteArray):
+                return data
+            # "replace" is what Qt does itself with bytes that are not UTF-8.
+            text = data.data().decode("utf-8", "replace")
+            return QByteArray(space_headings(text).encode("utf-8"))
         if rtype != QTextDocument.ResourceType.ImageResource.value:
             return data
 

@@ -2,7 +2,8 @@
 
 Nothing here asserts on colors or formats, because the view sets none: it
 renders what Qt renders and never modifies the document. What it adds is
-navigation and image fitting, which is what these test.
+navigation, image fitting and a spacer above each heading, which is what these
+test.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from PyQt6.QtCore import QObject, QUrl, pyqtSlot
 from PyQt6.QtGui import QDesktopServices, QTextDocument
 
 from windowchrome import MarkdownView, heading_slug, heading_slugs
+from windowchrome.markdownview import HEADING_SPACER, space_headings
 
 
 @pytest.fixture
@@ -106,6 +108,97 @@ def test_fragments_still_work_after_going_back(view):
 def test_an_unknown_fragment_is_reported_rather_than_guessed(view):
     assert view.scroll_to_heading("pictures")
     assert not view.scroll_to_heading("no-such-heading")
+
+
+# -- room above headings ----------------------------------------------------
+
+SPACER = f"\n{HEADING_SPACER}\n\n"
+
+
+def spaced(view):
+    """Whether each heading has a spacer above it, in order."""
+    return [b.previous().text() == "\xa0" for b in view.heading_blocks()]
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("# A\n\nx\n\n## B\n", f"# A\n\nx\n\n{SPACER}## B\n"),
+        # Nothing above the first heading, unless something comes before it.
+        ("\n\n# A\n", "\n\n# A\n"),
+        ("x\n# A\n", f"x\n{SPACER}# A\n"),
+        # Windows line endings.
+        ("x\r\n\r\n##\r\n", f"x\r\n\r\n{SPACER}##\r\n"),
+        # A fence that only looks opened: this is inline code.
+        ("```x```\n# A\n", f"```x```\n{SPACER}# A\n"),
+        # The heading after a code block, and after one in a list item.
+        ("```\n# c\n```\n# A\n", f"```\n# c\n```\n{SPACER}# A\n"),
+        ("- ```\n  # c\n  ```\n# A\n", f"- ```\n  # c\n  ```\n{SPACER}# A\n"),
+    ],
+)
+def test_space_headings(text, expected):
+    assert space_headings(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x\n\n#hashtag\n",
+        "x\n\n####### seven\n",
+        "x\n\n    # indented code\n",
+        "x\n\n```sh\n# comment\n```\n",
+        "x\n\n~~~\n```\n# comment\n~~~\n",
+        "x\n\n````\n```\n# comment\n````\n",
+        "x\n\n```\n# never closed\n",
+    ],
+)
+def test_what_is_not_a_heading_gets_no_space(text):
+    assert space_headings(text) == text
+
+
+def test_every_heading_but_the_first_has_room_above_it(view):
+    """However the document was reached: opened, by a link, or by Back."""
+    assert spaced(view) == [False, True, True, True, True]
+    view.anchorClicked.emit(QUrl("b.md"))
+    assert spaced(view) == [False, True]
+    view.back()
+    assert spaced(view) == [False, True, True, True, True]
+    assert untouched(view)
+
+
+def test_set_markdown_has_room_above_its_headings_too(shown):
+    view = shown(MarkdownView())
+    view.set_markdown("# A\n\n## B\n")
+    assert spaced(view) == [False, True]
+
+
+def test_the_file_is_left_as_it_was(docs, shown):
+    before = (docs / "a.md").read_bytes()
+    shown(MarkdownView()).load(docs / "a.md")
+    assert (docs / "a.md").read_bytes() == before
+
+
+def test_no_text_vanishes(docs, shown, qtbot):
+    """Spacing headings by changing the rendered document made text vanish.
+
+    The blocks were there with a height of zero. It happened when the view was
+    already on screen, so that Qt laid the document out in steps.
+    """
+    parts = [f"## H{n}\n\n{'word ' * 60}\n\n- a\n- b\n" for n in range(300)]
+    (docs / "long.md").write_text("# Long\n\n" + "\n".join(parts))
+    view = shown(MarkdownView())
+    view.load(docs / "long.md")
+    qtbot.wait(200)
+
+    layout = view.document().documentLayout()
+    block = view.document().begin()
+    vanished = []
+    while block.isValid():
+        if block.text() and not layout.blockBoundingRect(block).height():
+            vanished.append(block.text())
+        block = block.next()
+    assert len(view.heading_blocks()) == 301
+    assert vanished == []
 
 
 # -- navigation -------------------------------------------------------------

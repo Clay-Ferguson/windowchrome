@@ -88,7 +88,7 @@ Qt renders markdown itself: `QTextBrowser.setMarkdown()` and `setSource(url, Mar
 
 Qt's own history is enough, too. `setSource` → navigate → `backward()` returned to the first document **and restored the scroll bar to the exact value it was left at** (2897). So there is no history stack in this library and no scroll bookkeeping: `backward()`, `isBackwardAvailable()` and the `backwardAvailable(bool)` signal are the whole of it, and the last drives the Back button's `setEnabled` directly.
 
-What Qt does not do is give headings anchor names, so a `[Contents](#contents)` link has nothing to scroll to, and it does not fit an image to the view. That is the entire gap, and both are closed without changing the document.
+What Qt does not do is give headings anchor names, so a `[Contents](#contents)` link has nothing to scroll to; fit an image to the view; or put any space above a heading. That is the entire gap, and all three are closed without changing the document.
 
 ### The rule everything else follows from: never modify the document
 
@@ -96,7 +96,7 @@ What Qt does not do is give headings anchor names, so a `[Contents](#contents)` 
 
 An earlier version had both, plus injected heading anchors, and the cost was out of all proportion. Each was a pass over the rendered document merging a format per fragment or per block — several hundred changes. Applied to a document Qt is laying out *incrementally*, which is what happens whenever the widget is already on screen when the content arrives, the layout stops part way through: every block past that point keeps a height of **zero**. On screen that is a run of paragraphs rendering as a band of blank space — text present, selectable and copyable, but invisible and occupying almost no height. Measured on the 632-line guide: 73 of its 302 paragraphs never laid out, and the document reported itself 5338px tall instead of 7480.
 
-Batching the changes into one `beginEditBlock()`/`endEditBlock()` did fix it. The better answer was to stop making them:
+**Batching the changes into one `beginEditBlock()`/`endEditBlock()` is not a cure.** It looked like one, and gave a perfect render of the document it was first tried on. Tried again later, for heading margins, on random documents with the window resized, the font changed or Back pressed while they loaded, it made text vanish in 8 of 493 runs (4 different cases, since the same random runs were repeated), and the text was still missing 2 seconds later. An unmodified view had no failure in 246 runs. So the answer is to make no changes:
 
 - **Fragment links do not need anchors in the document.** `scroll_to_heading()` reads the headings, matches the slug, asks the layout where that block sits, and sets the scroll bar. Nothing is written. It works from `sourceChanged` too, before Qt has laid out the rest, because asking for a block's rectangle lays the document out as far as that block. It also deletes a failure mode outright: injected anchors had to be re-applied after every `backward()`, since that re-renders; found headings never need re-applying.
 - **The link color is Qt's.** For the record, it cannot be changed *except* by modifying the document: the importer sets an explicit `ForegroundBrush` of `#0000ff` on every link fragment, and `QPalette.Link` is ignored — verified by pixel-sampling a render with the role set to red and to green, which painted identical blue. A host that truly needs a different link color on a dark background is asking for the pass that broke the layout; weigh it against that.
@@ -106,9 +106,17 @@ The one piece of appearance that *is* set here is the white space around the tex
 
 Two things scale with it, and are why it is a named constant rather than a number in a constructor: `loadResource`'s viewport fallback subtracts it from both sides, and `MarkdownDialog.CONTENT_INSET` is written as `60 + 2 * DOCUMENT_MARGIN`. Widen the margin without those and images start overflowing into a horizontal scroll bar.
 
+**Room above headings is markdown, added before Qt parses it.** Qt gives a paragraph 8px above and below and a heading 0, so sections ran together. A default stylesheet is ignored for markdown, and setting the margins afterwards is the modification ruled out above. So `space_headings()` puts a paragraph holding one non-breaking space (`HEADING_SPACER`, `&nbsp;`) above every heading except one that starts the document. Qt then lays out an ordinary document: no text vanished in 389 runs of the same test. The file on disk is not touched. What to know about it:
+
+- It is on for every host, with nothing to call.
+- The gap is one line of the view's font, about 40px at 13pt with the paragraph margins. A lower spacer was tried as HTML with a small font size, and Qt showed no space at all.
+- It follows fenced code blocks, because a `#` comment in a shell example is not a heading, and `&nbsp;` in a code block would be shown as those six characters.
+- Only `#` headings get it. One underlined with `===` or `---` is left as it is.
+- Text copied from across a heading has an extra, blank-looking line in it.
+
 `MarkdownView` therefore implements exactly two things, and both are places Qt asks a subclass to fill in rather than places it has to be reached into:
 
-**1. `loadResource()` — image fitting.** Qt does not read image files itself: it calls `loadResource` during layout, **before the first paint**, and lays out whatever comes back at the size it comes back. So returning an already-scaled `QImage` is the whole of fitting one — no walking the document afterwards rewriting `QTextImageFormat` widths, no second layout pass, no flash of an oversized image. Measured with a 1153×935 screenshot in a 684px viewport: without it, horizontal scroll bar 477 and a 1161px document; with it, scroll bar **0** and a 682px document, on the first render.
+**1. `loadResource()` — heading room and image fitting.** `setSource` asks for the markdown file here, on every load and on `backward()`, so this is where `space_headings()` is applied. (`set_markdown()` has no file to ask for, and applies it itself.) Images come the same way. Qt does not read image files itself: it calls `loadResource` during layout, **before the first paint**, and lays out whatever comes back at the size it comes back. So returning an already-scaled `QImage` is the whole of fitting one — no walking the document afterwards rewriting `QTextImageFormat` widths, no second layout pass, no flash of an oversized image. Measured with a 1153×935 screenshot in a 684px viewport: without it, horizontal scroll bar 477 and a 1161px document; with it, scroll bar **0** and a 682px document, on the first render.
 
 Two details that are not obvious. The base implementation returns the file's raw bytes as a **`QByteArray`**, not an image, so decoding them is not optional. And scaling is **down only** — a small inline icon is already the size it wants to be.
 
@@ -128,6 +136,8 @@ Slugs are GitHub's rule over the *rendered* block text, `-1`/`-2` for repeats. R
 The dialog owns no look beyond its layout. The four applications using this library each build a button differently — a colored free function, a stylesheet constant on a `QDialogButtonBox`, a method on the main window that wires the slot too, and a `QToolButton` — so there is no convention to standardise on here. `button_factory` is the narrowest seam all of them can satisfy, and it is typed `Callable[[str], QAbstractButton]` because of that last one.
 
 Without a factory the buttons are bare `QPushButton`s wearing the desktop theme, deliberately: an integration that forgets is one that looks wrong immediately rather than looking almost right forever.
+
+An app that frames its windows (§13) calls `apply_frame()` on the dialog `show_markdown()` hands back. It is already showing by then, which `apply_frame()` allows for.
 
 `.view` and `.button_row` are public for the styling a factory cannot reach — a host that widens its scroll bars everywhere calls `apply_scrollbars(dlg.view)` (§9) on what `show_markdown()` hands back. The dialog does not call it itself: the wide bars are a host's decision, and an app that has not made it should not have them appear in its help window alone.
 
@@ -149,7 +159,8 @@ Windows are modeless and kept in a module-level dict keyed by the resolved path,
 | --- | --- |
 | The help window is blank, or one character long | Something handed `setSource` a URL that is not an existing local file. It does not fail; it renders nothing and pushes a history entry. Stat first — see §5 rule 2. |
 | A Contents link does nothing | A heading was renamed, so its slug moved with it. `scroll_to_heading()` returns False when no heading matches. |
-| A band of blank space mid-document; the text is there if you select and copy it | Something modified the document, and an incremental layout stopped part way through. The view must never write to it — see §5. |
+| A band of blank space mid-document; the text is there if you select and copy it | Something modified the document, and an incremental layout stopped part way through. The view must never write to it, not even in one batch — see §5. |
+| A heading has no room above it | It is underlined with `===` or `---` rather than written with `#`, or a code block above it was never closed. See §5. |
 | A wide screenshot scrolls sideways | `loadResource` was overridden without decoding the `QByteArray` the base class actually returns, or the window's `minimumWidth` was not pinned to the width images were fitted to. |
 | Links are blue and hard to read on a dark background | Qt's color, and it cannot be changed without modifying the document. See §5. |
 | Re-opening a document gives a window that vanishes | The registry is evicted only on `destroyed`. A dismissed dialog is still registered until its `deleteLater` runs — evict on `finished`. |
@@ -160,7 +171,7 @@ Windows are modeless and kept in a module-level dict keyed by the resolved path,
 
 | Symptom | Cause |
 | --- | --- |
-| The system title bar is still there, above the drawn one | `apply_frame()` ran after the window was shown on a platform that cannot change a live window's flags, or not at all. Call it before the first `show()`. |
+| The system title bar is still there, above the drawn one | The window was never handed to `apply_frame()`. Call it once for each window, before the first `show()`. |
 | The app's content overlaps the title bar | Something set the *window's* contents margins after the frame did, or the content was positioned by hand rather than by a layout. The frame owns the window's margins; put margins on the layout instead. |
 | A dialog's title bar is the system's | That dialog was not handed to `apply_frame()` — typically a static `QMessageBox.critical()` call. Build the box, frame it, then `exec()` it. A desktop file chooser keeps the system's bar by design. |
 | No resize cursor at an edge | The window is maximized or fullscreen, or fixed in that axis (`setFixedSize()`; a `QMessageBox` always is). |
@@ -343,6 +354,7 @@ Everything is attached to the one window it was handed. There is no event filter
 - **The window stays the window, and the frame lives inside it.** `apply_frame()` sets the window's own contents margins: `FRAME_BORDER_WIDTH` (2) on every side, plus the title bar's height on top. Qt lays a layout out inside its widget's contents rectangle, so the app's layout — a `QMainWindow`'s menu bar, or a menu bar given to `QLayout.setMenuBar()` — lands below the title bar and inside the border with no change to the app's code. The title bar is a child widget placed in the top margin, outside the layout.
 - **The border is a child widget, not the window's painting.** It covers the whole window, paints the window's background and the 2px ring round it, is transparent to the mouse, and is kept at the bottom of the stacking order, so the app's widgets cover it everywhere but the margin.
 - **The corners are rounded by painting, on a translucent window.** `apply_frame()` gives the window `WA_TranslucentBackground` (that window only), so Qt stops filling its background and the pixels outside the curve stay transparent for the compositor to show the desktop through. The border widget paints the background in its place, as a rectangle whose top corners are rounded to `FRAME_CORNER_RADIUS` (16px; GNOME's own windows use 12) and whose bottom corners are square, and stays shown in every window state for that reason; the title bar, and a caption button's hover fill, round their top corners to sit inside it. It is still one buffer per window painted in the usual order — only the alpha channel, and who fills the background, are new.
+- **A window that already has a native window gets a new one.** The usual case is one that is already showing, such as the dialog `show_markdown()` returns. A native window gets its alpha channel when it is made, and changing the window flags does not make another: measured on GNOME Wayland, the `QWindow` was the same one before and after, and both top corners were solid black. So `apply_frame()` destroys it (`QWidget.destroy()`) and shows the window again. Size, keyboard focus and the maximized state are kept, and the resize zones move to the new `QWindow`. Anything else holding the old `windowHandle()` has to ask for it again, which is one reason to frame a window before it is first shown where that is possible.
 - **The resize zones are an event filter on the window's `QWindow`.** Every mouse event for a top-level window reaches its `QWindow` before Qt hands it to the child widget under the pointer, so a filter there sees an edge even where the app's tree view or scroll bar runs up to it — a filter on the frame's own widgets would see nothing there. In the zone it sets the resize cursor and swallows the event, so the child under it sees neither the moves nor the press and release; outside it, events pass through untouched. It is installed on the first `Show`, because a widget has no `QWindow` until then.
 
 What the alternatives cost:
@@ -375,7 +387,7 @@ File dialogs that Qt hands to the desktop (the GTK or portal file chooser) belon
 
 ### Testing it
 
-What a test can reach is checked in `tests/test_frame.py`: `resize_edges()` (pure geometry) and `edge_cursor()`; where the frame puts the app's layout in each window state; which buttons there are and what they do; the painted colors, active and inactive; transparent top corners (square while maximized) and square bottom ones; and that the `QWindow` filter swallows events in the zone and passes them through elsewhere. `startSystemMove()`/`startSystemResize()` are only checked for being called with the right edges — under `QT_QPA_PLATFORM=offscreen` nothing moves a window — so dragging, resizing and snapping have to be tried by hand on a real desktop.
+What a test can reach is checked in `tests/test_frame.py`: `resize_edges()` (pure geometry) and `edge_cursor()`; where the frame puts the app's layout in each window state; which buttons there are and what they do; the painted colors, active and inactive; transparent top corners (square while maximized) and square bottom ones; that a window framed while showing gets a new `QWindow`; and that the `QWindow` filter swallows events in the zone and passes them through elsewhere. Offscreen paints transparent corners whether or not the native window has an alpha channel, so black corners only show on a real desktop. `startSystemMove()`/`startSystemResize()` are only checked for being called with the right edges — under `QT_QPA_PLATFORM=offscreen` nothing moves a window — so dragging, resizing and snapping have to be tried by hand on a real desktop.
 
 ---
 
