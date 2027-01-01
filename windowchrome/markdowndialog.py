@@ -4,10 +4,13 @@ Modeless, because help is read *beside* the thing it is about rather than on
 top of it, and because a second request for a document people already have
 open should raise that window rather than stack another copy of it.
 
-The dialog owns no look of its own beyond its layout. Buttons come from the
-host application through `button_factory`, since the four applications using
-this library each build a button differently and none of their conventions
-belongs here.
+By default the dialog owns no look of its own beyond its layout. Its buttons
+wear the shared button look (README §16); a host that has more to do to a
+button, such as fixing its size, makes them itself through `button_factory`.
+
+`shared_look=True` is the whole look in one word: our frame, the wide scroll
+bars, and text and buttons at a comfortable reading size. An app that wants
+its help window to match the other apps' passes that and nothing else.
 """
 
 from __future__ import annotations
@@ -17,16 +20,24 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QDialog,
     QHBoxLayout,
+    QLineEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
+from .buttons import apply_buttons
+from .frame import apply_frame
 from .markdownview import DOCUMENT_MARGIN, MarkdownView
+from .menus import DIVIDER_BORDER
+from .scrollbars import apply_scrollbars
+from .textfields import apply_text_fields
 
 # Wide enough for a document with tables in it; the old hand-built help
 # dialogs these replace were around 520 and wrapped every table row.
@@ -42,15 +53,75 @@ DEFAULT_HEIGHT = 700
 # start overflowing images.
 CONTENT_INSET = 60 + 2 * DOCUMENT_MARGIN
 
+# What `shared_look` sets. The sizes are fixed rather than taken from the app,
+# so that a document looks the same in every app that shows one. The handle is
+# the gray of the GTK theme's own scroll bars.
+SHARED_TEXT_POINT_SIZE = 13
+SHARED_BUTTON_POINT_SIZE = 15
+SHARED_SCROLLBAR_HANDLE = "#777777"
+
 ButtonFactory = Callable[[str], QAbstractButton]
 
 
-class MarkdownDialog(QDialog):
-    """One markdown document in a modeless window, with Back and Close.
+def _shared_palette() -> QPalette:
+    """The window's palette under `shared_look`: the same surface in every app.
 
-    `view` and `button_row` are public: an application that needs to style
+    An app may lighten the application's `Window` color to set its own panes
+    apart, as Crenel does, and its help window would then be a different gray
+    from the others'. So on a dark theme the surface is `Base`, which the apps
+    leave alone. A light theme keeps its `Window`: `Base` is plain white
+    there, like the document.
+    """
+    palette = QPalette(QApplication.palette())
+    base = palette.color(QPalette.ColorRole.Base)
+    if base.lightness() < 128:
+        palette.setColor(QPalette.ColorRole.Window, base)
+    return palette
+
+
+def _document_palette() -> QPalette:
+    """The view's palette under `shared_look`: black on white, on any theme.
+
+    Qt's markdown importer makes every link pure blue whatever the palette
+    says, and that cannot be read on a dark background. Changing the links
+    means modifying the document, which breaks its layout (README §5), so the
+    page is given the light colors the blue was meant for. The view gets them
+    before anything is loaded, and the document is never touched.
+
+    Qt works the other roles out from the gray it is given. Selected text
+    keeps the desktop's own colors.
+    """
+    palette = QPalette(QColor("#efefef"))
+    palette.setColor(QPalette.ColorRole.Base, QColor("white"))
+    palette.setColor(QPalette.ColorRole.Text, QColor("black"))
+    desktop = QApplication.palette()
+    for role in (QPalette.ColorRole.Highlight, QPalette.ColorRole.HighlightedText):
+        palette.setColor(role, desktop.color(role))
+    return palette
+
+
+def _button(text: str, point_size: int | None = None) -> QPushButton:
+    """The default `button_factory`: a button in the shared look."""
+    button = QPushButton(text)
+    apply_buttons(button, point_size=point_size)
+    return button
+
+
+def _shared_button(text: str) -> QPushButton:
+    """The default `button_factory` under `shared_look`."""
+    return _button(text, SHARED_BUTTON_POINT_SIZE)
+
+
+class MarkdownDialog(QDialog):
+    """One markdown document in a modeless window, with search, Back and Close.
+
+    `view`, `search` and `button_row` are public: an application that needs to style
     what the button factory cannot reach — a scroll bar, an extra button —
     reaches them through the dialog `show_markdown()` hands back.
+
+    `shared_look` puts the window in our frame and gives it the wide scroll
+    bars and the shared text sizes. A `button_factory` still wins for the
+    buttons.
     """
 
     def __init__(
@@ -60,6 +131,7 @@ class MarkdownDialog(QDialog):
         *,
         title: str | None = None,
         button_factory: ButtonFactory | None = None,
+        shared_look: bool = False,
         width: int = DEFAULT_WIDTH,
         height: int = DEFAULT_HEIGHT,
     ) -> None:
@@ -78,10 +150,27 @@ class MarkdownDialog(QDialog):
         self.view = MarkdownView(self)
         self.view.set_image_width(max(width - CONTENT_INSET, 1))
 
-        # A bare QPushButton when the host supplies nothing, deliberately: it
-        # comes out wearing the desktop theme, which is visible, rather than
-        # silently almost matching.
-        make: ButtonFactory = button_factory or QPushButton
+        if shared_look:
+            # All before the document is loaded and the window is shown, so
+            # the text is laid out once and the window is made framed.
+            self.setPalette(_shared_palette())
+            apply_frame(self)
+            # On the view alone, in place of Fusion's near-black edge.
+            self.view.setStyleSheet(f"QTextBrowser {{ border: {DIVIDER_BORDER}; }}")
+            page = _document_palette()
+            self.view.setPalette(page)
+            apply_scrollbars(
+                self.view,
+                page.color(QPalette.ColorRole.Base),
+                SHARED_SCROLLBAR_HANDLE,
+            )
+            font = self.view.font()
+            font.setPointSize(SHARED_TEXT_POINT_SIZE)
+            self.view.setFont(font)
+
+        make: ButtonFactory = button_factory or (
+            _shared_button if shared_look else _button
+        )
         self._back = make("Back")
         self._close = make("Close")
         self._back.setEnabled(False)
@@ -94,9 +183,30 @@ class MarkdownDialog(QDialog):
         self.button_row.addStretch(1)
         self.button_row.addWidget(self._close)
 
+        # Enter searches from the top; Prev and Next go on from the match.
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search")
+        self.search.setFont(self.view.font())
+        apply_text_fields(self.search)
+        self.search.returnPressed.connect(self._find_first)
+        prev_button, next_button = make("Prev"), make("Next")
+        prev_button.clicked.connect(self._find_previous)
+        next_button.clicked.connect(self._find_next)
+
+        search_row = QHBoxLayout()
+        search_row.addWidget(self.search, 1)
+        search_row.addWidget(prev_button)
+        search_row.addWidget(next_button)
+
         layout = QVBoxLayout(self)
+        layout.addLayout(search_row)
         layout.addWidget(self.view)
         layout.addLayout(self.button_row)
+
+        # A dialog gives Enter to one of its buttons as well, and it would be
+        # Prev: every search would land on the last match instead of the first.
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
 
         self._title = title
         self._home = str(Path(path).resolve())
@@ -105,6 +215,15 @@ class MarkdownDialog(QDialog):
         self.view.sourceChanged.connect(self._retitle)
         self.view.load(path)
         self._retitle(self.view.source())
+
+    def _find_first(self) -> None:
+        self.view.find_text(self.search.text(), restart=True)
+
+    def _find_next(self) -> None:
+        self.view.find_text(self.search.text())
+
+    def _find_previous(self) -> None:
+        self.view.find_text(self.search.text(), backward=True)
 
     def _retitle(self, url: QUrl) -> None:
         """Name the window after whatever it is currently showing.
@@ -146,10 +265,15 @@ def show_markdown(
     *,
     title: str | None = None,
     button_factory: ButtonFactory | None = None,
+    shared_look: bool = False,
     width: int = DEFAULT_WIDTH,
     height: int = DEFAULT_HEIGHT,
 ) -> MarkdownDialog:
-    """Show `path` in a modeless window, or raise the one already showing it."""
+    """Show `path` in a modeless window, or raise the one already showing it.
+
+    The keyword arguments are `MarkdownDialog`'s, and are ignored for a
+    window that is already open.
+    """
     key = str(Path(path).resolve())
     existing = _WINDOWS.get(key)
     if existing is not None:
@@ -169,6 +293,7 @@ def show_markdown(
         parent,
         title=title,
         button_factory=button_factory,
+        shared_look=shared_look,
         width=width,
         height=height,
     )

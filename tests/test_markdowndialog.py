@@ -9,16 +9,34 @@ already deleted itself — which fails the *following* test, not this one.
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QUrl
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QPushButton, QToolButton
 
-from windowchrome import MarkdownDialog, close_markdown_windows, show_markdown
-from windowchrome.markdowndialog import _WINDOWS, CONTENT_INSET, DEFAULT_WIDTH
+from windowchrome import (
+    DIVIDER_COLOR,
+    MarkdownDialog,
+    WindowFrame,
+    close_markdown_windows,
+    show_markdown,
+)
+from windowchrome.markdowndialog import (
+    _WINDOWS,
+    CONTENT_INSET,
+    DEFAULT_WIDTH,
+    SHARED_BUTTON_POINT_SIZE,
+    SHARED_SCROLLBAR_HANDLE,
+    SHARED_TEXT_POINT_SIZE,
+)
 
 
 @pytest.fixture
 def a_md(docs):
     return docs / "a.md"
+
+
+def button(dialog, text):
+    return next(b for b in dialog.findChildren(QPushButton) if b.text() == text)
 
 
 def visible_dialogs():
@@ -81,16 +99,111 @@ def test_the_button_factory_is_used(qtbot, a_md):
 
 def test_without_a_factory_the_buttons_are_plain(qtbot, a_md):
     dialog = show_markdown(a_md)
-    assert len(dialog.findChildren(QPushButton)) == 2
+    texts = {button.text() for button in dialog.findChildren(QPushButton)}
+    assert texts == {"Back", "Close", "Prev", "Next"}
 
 
 def test_back_is_dim_until_there_is_somewhere_to_go(qtbot, a_md):
     dialog = show_markdown(a_md)
-    back = dialog.findChildren(QPushButton)[0]
+    back = button(dialog, "Back")
     assert not back.isEnabled()
 
     dialog.view.setSource(dialog.view.source())  # no-op, still nowhere to go
     assert not back.isEnabled()
+
+
+# -- search -----------------------------------------------------------------
+
+
+def test_enter_searches_from_the_top_and_the_buttons_go_on_from_there(qtbot, a_md):
+    """Enter must reach the search alone.
+
+    A dialog also gives it to an auto-default button, which would be Prev, and
+    the search would land on the last match.
+    """
+    dialog = show_markdown(a_md, shared_look=True)
+    qtbot.waitExposed(dialog)
+    found = lambda: dialog.view.textCursor().selectedText()
+    at = lambda: dialog.view.textCursor().selectionStart()
+
+    dialog.search.setFocus()
+    qtbot.keyClicks(dialog.search, "filler paragraph 1")
+    qtbot.keyClick(dialog.search, Qt.Key.Key_Return)
+    first = at()
+    assert found() == "Filler paragraph 1"
+    assert first == dialog.view.toPlainText().index("Filler paragraph 1")
+
+    qtbot.mouseClick(button(dialog, "Next"), Qt.MouseButton.LeftButton)
+    second = at()
+    assert second > first
+    qtbot.mouseClick(button(dialog, "Next"), Qt.MouseButton.LeftButton)
+    assert at() > second
+    qtbot.mouseClick(button(dialog, "Prev"), Qt.MouseButton.LeftButton)
+    assert at() == second
+
+    qtbot.keyClick(dialog.search, Qt.Key.Key_Return)
+    assert at() == first
+    assert dialog.isVisible()
+
+
+# -- the shared look --------------------------------------------------------
+
+
+def test_the_shared_look_is_off_unless_asked_for(qtbot, a_md):
+    dialog = show_markdown(a_md)
+    assert dialog.findChild(WindowFrame) is None
+    assert dialog.view.verticalScrollBar().styleSheet() == ""
+
+
+def test_the_shared_look(qtbot, a_md):
+    dialog = show_markdown(a_md, title="Guide", shared_look=True)
+    assert dialog.findChild(WindowFrame) is not None
+    assert dialog.windowTitle() == "Guide"
+    assert SHARED_SCROLLBAR_HANDLE in dialog.view.verticalScrollBar().styleSheet()
+    assert dialog.view.font().pointSize() == SHARED_TEXT_POINT_SIZE
+    for made in dialog.findChildren(QPushButton):
+        assert f"font-size: {SHARED_BUTTON_POINT_SIZE}pt" in made.styleSheet()
+    assert dialog.search.font().pointSize() == SHARED_TEXT_POINT_SIZE
+
+
+def test_a_wide_image_fits_in_the_shared_look(qtbot, a_md):
+    dialog = show_markdown(a_md, shared_look=True)
+    qtbot.wait(50)
+    assert dialog.view.verticalScrollBar().maximum() > 0
+    assert dialog.view.horizontalScrollBar().maximum() == 0
+    assert not dialog.view.document().isModified()
+
+
+def test_a_button_factory_wins_over_the_shared_look(qtbot, a_md):
+    dialog = show_markdown(a_md, shared_look=True, button_factory=QPushButton)
+    assert [b.styleSheet() for b in dialog.findChildren(QPushButton)] == [""] * 4
+
+
+@pytest.mark.parametrize("window", ["#2c2c2c", "#3e3e3e"])
+def test_the_shared_look_is_the_same_surface_in_every_app(qtbot, qapp, a_md, window):
+    """Read from pixels: an app that lightened `Window` gets the same gray."""
+    before = QPalette(qapp.palette())
+    dark = QPalette(before)
+    dark.setColor(QPalette.ColorRole.Window, QColor(window))
+    dark.setColor(QPalette.ColorRole.Base, QColor("#2c2c2c"))
+    dark.setColor(QPalette.ColorRole.Text, QColor("#f0f0f0"))
+    qapp.setPalette(dark)
+    try:
+        dialog = show_markdown(a_md, shared_look=True)
+        qtbot.wait(50)
+        image = dialog.grab().toImage()
+        edge = dialog.view.geometry()
+        middle = edge.center().y()
+        assert image.pixelColor(edge.left(), middle) == QColor(DIVIDER_COLOR)
+        assert image.pixelColor(edge.left() - 4, middle) == QColor("#2c2c2c")
+        # The page is white and its text black, whatever the theme is.
+        assert image.pixelColor(edge.left() + 4, middle) == QColor("white")
+        view = dialog.view
+        assert view.palette().color(QPalette.ColorRole.Text) == QColor("black")
+        assert "background: #ffffff" in view.verticalScrollBar().styleSheet()
+        assert not view.document().isModified()
+    finally:
+        qapp.setPalette(before)
 
 
 # -- the registry -----------------------------------------------------------

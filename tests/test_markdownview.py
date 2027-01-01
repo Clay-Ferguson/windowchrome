@@ -319,3 +319,38 @@ def test_set_markdown_resolves_links_against_its_base_dir(docs, shown):
 
 def test_document_title_is_the_first_heading(view):
     assert view.document_title() == "Alpha Guide"
+
+
+# -- search -----------------------------------------------------------------
+
+
+def test_find_text_visits_every_match_and_wraps(view):
+    count = view.toPlainText().lower().count("repeat")
+    assert count == 2
+    at = []
+    for _ in range(count + 1):
+        assert view.find_text("REPEAT")
+        assert view.viewport().rect().intersects(view.cursorRect())
+        at.append(view.textCursor().selectionStart())
+    assert at[0] < at[1]
+    assert at[2] == at[0]
+
+    assert view.find_text("repeat", backward=True)
+    assert view.textCursor().selectionStart() == at[1]
+    assert view.find_text("repeat", restart=True)
+    assert view.textCursor().selectionStart() == at[0]
+    assert untouched(view)
+
+
+@pytest.mark.parametrize("text", ["no such words", ""])
+@pytest.mark.parametrize("backward", [False, True])
+def test_finding_nothing_leaves_the_view_where_it_was(view, text, backward):
+    view.find_text("Second one")
+    bar = view.verticalScrollBar()
+    bar.setValue(bar.maximum() // 3)
+    before = bar.value()
+    assert before > 0
+
+    assert not view.find_text(text, backward=backward)
+    assert bar.value() == before
+    assert not view.textCursor().hasSelection()

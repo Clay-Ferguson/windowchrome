@@ -2,17 +2,19 @@
 
 This project is a dependency that's required by Sonar, Start Menu, Postit, and Lingo which are the four PyQt6 apps available under the 'clay-ferguson' github repositories. To use any of those four applications you'll need to have this project in a sibling folder next to those folders
 
-This package does seven unrelated things for a PyQt6 application on Linux:
+This package does nine unrelated things for a PyQt6 application on Linux:
 
 1. **A markdown viewer** (§5), so an app can show its own documentation — whatever is in its `docs/` folder — inside itself, with working links and images.
 2. **Wide scroll bars** (§9), about twice the thickness the desktop draws, so they are easier to grab with the mouse. Per scroll area, opt-in, and self-contained.
 3. **Radio buttons** (§10) with an enlarged, visibly outlined indicator, in place of the small near-black one the desktop draws. Per button, opt-in, and self-contained in the same way.
 4. **A toggle switch** (§11) — a track with a sliding knob, to put where a check box would have gone. A widget you construct rather than a style you apply, and self-contained in the same way.
-5. **Check boxes** (§12) with an enlarged indicator, keeping the tick Qt draws. A style rather than a stylesheet, for the reason §12 gives. Per box, opt-in, and self-contained in the same way.
+5. **Check boxes** (§12) with an enlarged indicator, light enough to see on a dark window, keeping the tick Qt draws. A style rather than a stylesheet, for the reason §12 gives. Per box, opt-in, and self-contained in the same way.
 6. **A title bar and window frame** (§13) drawn by the app itself — a navy title bar and a gray border in place of the system's. One call per top-level window, opt-in, and self-contained in the same way.
 7. **Menus** (§14): a menu bar and drop-downs with a light gray edge and separators where Fusion draws near-black ones, and room around each item. Per menu bar, opt-in, and self-contained in the same way.
+8. **Text fields** (§15) with a visible fill and a light gray edge, where Fusion on a dark palette draws a near-black box. Per field, opt-in, and self-contained in the same way.
+9. **Buttons** (§16) with room around the label, in one look shared by every app. Per button, button box or message box, opt-in, and self-contained in the same way.
 
-None of them needs a setup call, an ordering rule around `QApplication`, or any particular platform. Written for an AI agent integrating it into an existing app: §3 covers installation, and each of §5, §9, §10, §11, §12, §13 and §14 is self-contained.
+None of them needs a setup call, an ordering rule around `QApplication`, or any particular platform. Written for an AI agent integrating it into an existing app: §3 covers installation, and each of §5, §9, §10, §11, §12, §13, §14, §15 and §16 is self-contained.
 
 **The window frame (§13) replaces an earlier one, and is built differently on purpose.** This library used to color the system's own title bar, by choosing Qt's `bradient` Wayland decoration plugin and repurposing application palette roles and the application font for it, handed back to every widget through an application-wide event filter. That was removed as too fragile — it rested on undocumented plugin internals and leaked into every consuming app. §13 draws its own frame on a frameless window with documented Qt API only, touches nothing application-wide, and depends on no decoration plugin. Do not bring back any part of the old approach.
 
@@ -67,7 +69,7 @@ show_markdown(
     docs_dir / "USER_GUIDE.md",
     parent=main_window,
     title="Sonar — User Guide",
-    button_factory=lambda text: action_button(text, uniform=True),
+    shared_look=True,
 )
 ```
 
@@ -81,6 +83,12 @@ close_markdown_windows()
 `show_markdown()` returns the dialog. `MarkdownView` is the widget on its own, for markdown shown somewhere that is not a dialog — which is why the rendering does not live inside `MarkdownDialog`.
 
 `title` names the document the window is opened on. Anything navigated to from there is named by its own first heading instead — a window that can follow a link cannot keep the title it opened with, or it ends up headed "Query Syntax" while showing the user guide.
+
+### The shared look
+
+`shared_look=True` is what a new app should pass. It does everything the apps used to repeat after the call: the window goes in our frame (§13) with the default colors, the view gets the wide scroll bars (§9) with the GTK handle gray, the text is 13pt and the buttons 15pt. The document is black on white, on a dark theme too: Qt's links are always pure blue, which cannot be read on a dark background, and the view is given a light palette before anything is loaded rather than the links being recolored afterwards. It has the menus' light gray edge (`DIVIDER_BORDER`, §14) in place of Fusion's near-black one. On a dark theme the window's background is the palette's `Base` rather than its `Window`, because an app may have lightened `Window` for its own panes (Crenel does) and its help window would then not match the others. The sizes are fixed rather than taken from the app, so a document looks the same in all of them. `CredExpress/credexpress/help.py` and `Crenel/crenel/help.py` are the examples to follow.
+
+It is off by default so that an app already calling `show_markdown()` and styling the result itself does not change. Do not combine it with those calls: remove them when turning it on.
 
 ### What Qt gives you, and what it does not
 
@@ -131,15 +139,24 @@ Slugs are GitHub's rule over the *rendered* block text, `-1`/`-2` for repeats. R
 
 `test_the_document_is_never_modified` asserts `document().isModified()` is false after loading and navigating. That is the guard on all of the above: any styling pass that creeps back in has to modify the document, and would fail it.
 
+### Search
+
+Above the document is a search field with Prev and Next buttons, in every host, with nothing to call. Enter always searches from the top of the document; Prev and Next go on from the current match, and both wrap round. Case is ignored, and a match cannot run from one paragraph into the next.
+
+`MarkdownView.find_text(text, backward=False, restart=False)` does the work, for a view shown somewhere else. It is Qt's own `QTextDocument.find()`, and the match is shown by selecting it, which is not a change to the document. Two things in it are deliberate:
+
+- **It asks the document, not `QTextEdit.find()`**, which moves the view's own cursor. Wrapping round with that scrolls the view to the end of the document even when there is nothing to find.
+- **With no match the selection is cleared** and the view stays where it is, so the match of an earlier search is not left looking like the answer to this one.
+
+The dialog turns `autoDefault` off on its buttons. A `QDialog` gives Enter to one of them as well as to the field, and that would be Prev, so a search would land on the last match. `test_enter_searches_from_the_top_and_the_buttons_go_on_from_there` is the guard.
+
 ### Buttons, and why there is a factory
 
-The dialog owns no look beyond its layout. The four applications using this library each build a button differently — a colored free function, a stylesheet constant on a `QDialogButtonBox`, a method on the main window that wires the slot too, and a `QToolButton` — so there is no convention to standardise on here. `button_factory` is the narrowest seam all of them can satisfy, and it is typed `Callable[[str], QAbstractButton]` because of that last one.
+The dialog's Prev, Next, Back and Close buttons wear the shared look (§16) without being asked. `button_factory` is for a host that has more to do to a button than that, such as fixing its size or giving it the app's own font size, and it wins over `shared_look`. It is typed `Callable[[str], QAbstractButton]`, so the button need not be a `QPushButton`.
 
-Without a factory the buttons are bare `QPushButton`s wearing the desktop theme, deliberately: an integration that forgets is one that looks wrong immediately rather than looking almost right forever.
+Without `shared_look`, an app that frames its windows (§13) calls `apply_frame()` on the dialog `show_markdown()` hands back. It is already showing by then, which `apply_frame()` allows for.
 
-An app that frames its windows (§13) calls `apply_frame()` on the dialog `show_markdown()` hands back. It is already showing by then, which `apply_frame()` allows for.
-
-`.view` and `.button_row` are public for the styling a factory cannot reach — a host that widens its scroll bars everywhere calls `apply_scrollbars(dlg.view)` (§9) on what `show_markdown()` hands back. The dialog does not call it itself: the wide bars are a host's decision, and an app that has not made it should not have them appear in its help window alone.
+`.view`, `.search` and `.button_row` are public for the styling a factory cannot reach — a host that widens its scroll bars everywhere calls `apply_scrollbars(dlg.view)` (§9) on what `show_markdown()` hands back. The dialog does not call it itself unless given `shared_look`: the wide bars are a host's decision, and an app that has not made it should not have them appear in its help window alone.
 
 ### The registry, and the two ways a dialog dies
 
@@ -162,7 +179,7 @@ Windows are modeless and kept in a module-level dict keyed by the resolved path,
 | A band of blank space mid-document; the text is there if you select and copy it | Something modified the document, and an incremental layout stopped part way through. The view must never write to it, not even in one batch — see §5. |
 | A heading has no room above it | It is underlined with `===` or `---` rather than written with `#`, or a code block above it was never closed. See §5. |
 | A wide screenshot scrolls sideways | `loadResource` was overridden without decoding the `QByteArray` the base class actually returns, or the window's `minimumWidth` was not pinned to the width images were fitted to. |
-| Links are blue and hard to read on a dark background | Qt's color, and it cannot be changed without modifying the document. See §5. |
+| Links are blue and hard to read on a dark background | Qt's color, and it cannot be changed without modifying the document. Pass `shared_look=True`, which shows the document on white. See §5. |
 | Re-opening a document gives a window that vanishes | The registry is evicted only on `destroyed`. A dismissed dialog is still registered until its `deleteLater` runs — evict on `finished`. |
 | `RuntimeError: wrapped C/C++ object has been deleted` | Something called a method on a registered dialog after it was dismissed, or eviction compares with `==` rather than `is`. |
 | The app does not exit after its main window closes | Only possible with an *unparented* window: it becomes a primary window. Parent the dialog, and call `close_markdown_windows()` from `closeEvent`. |
@@ -274,7 +291,7 @@ Three things about it are worth knowing:
 
 ## 12. Check boxes
 
-The native check box indicator is around 13px — sized for a mouse that never misses. `apply_checkboxes()` draws it at `CHECKBOX_SCALE` (2) times that, and changes nothing else about the widget:
+The native check box indicator is around 13px — sized for a mouse that never misses — and on a dark palette Fusion draws it as a near-black square that all but disappears when unchecked. `apply_checkboxes()` draws it at `CHECKBOX_SCALE` (2) times that size, in the fill and light gray edge of the text fields (§15), and leaves the label alone:
 
 ```python
 from windowchrome import apply_checkboxes
@@ -284,15 +301,17 @@ apply_checkboxes(self.wrap_check, self.archive_check)
 
 Like the scroll bars (§9), the radio buttons (§10) and the toggle switch (§11): nothing to call before or after the `QApplication`, no platform requirement, and opt-in per widget rather than an application-wide style.
 
-Three things about it are deliberate:
+Five things about it are deliberate:
 
 - **It is a `QProxyStyle`, not a stylesheet, and that is not an oversight.** A stylesheet `QCheckBox::indicator { width: …; height: … }` does work: geometry is all it sets, so `QStyleSheetStyle` applies the size and still lets the native style paint the box and its tick. It works only while the rule stays geometry, though — add a `border` or a `background` and Qt takes the drawing to be yours, stops delegating, and paints only what the rule names. No CSS property draws a check mark (Qt's answer is `image: url(tick.png)`, i.e. images for every state), so the indicator renders empty and a checked box stops looking checked. Measured: `width`/`height` alone keeps the tick, `border: 2px solid #444` loses it. The proxy exists because that failure is silent and one word away — overriding the pixel metric changes the rectangle the native style is handed and never leaves the native drawing path. `radio_style()` (§10) goes the stylesheet route because a circle *is* drawable in CSS and a tick is not.
 - **Only `PM_IndicatorWidth`/`PM_IndicatorHeight` are answered; every other metric is forwarded.** A style that scaled anything else would grow the widget's spacing and frames along with the box. `PM_ExclusiveIndicatorWidth` — the *radio* indicator — is among the metrics left alone, so the two helpers do not overlap. `test_every_other_metric_is_left_alone` is the guard.
 - **A style is built per box and parented to it.** Not one shared instance and not `QApplication.setStyle()`: this is one widget's affordance, not a change of theme. The parenting is also load-bearing — `setStyle()` does not take ownership, so a style with no parent is collected out from under a live widget and crashes it.
+- **The colors go in through the palette, and the native style still draws the box and its tick.** `drawPrimitive()` hands it a copy of the option whose `Base` is `text_field_background()`, then draws a `DIVIDER_COLOR` edge over the native one, whose color no palette role sets directly. The edge takes the palette's `Highlight` when the box is reached with the keyboard, as Fusion's own does. A disabled box is filled with the window color instead, as a disabled text field is.
+- **The tick's color comes from the application's palette, not the box's.** Fill and tick have to be chosen together. A host that turns the label black for a moment, on a white window, recolors the option's text as well, and a black tick on the dark fill cannot be seen. `test_the_tick_shows_whatever_color_the_label_is` is the guard.
 
 One thing to know before writing a test or debugging one: **`box.style()` does not necessarily hand this style back.** As soon as any ancestor widget carries a stylesheet, Qt slips its own `QStyleSheetStyle` in front of the widget's style and `style()` returns *that*. The metric still comes through it — the indicator is drawn at the enlarged size either way — but an `isinstance` check against `LargeIndicatorStyle` passes on a bare check box and fails on the same box inside a real window. Ask the box for the metric, or for `findChildren(LargeIndicatorStyle)`, and not for `style()`'s type.
 
-Nothing here reads the palette, unlike §9 and §10: the native drawing already follows the theme, and only the size was ever wrong. `LargeIndicatorStyle` is exported for a host that wants the style object itself — to hand to a widget `apply_checkboxes()` does not cover, say — but the applier is the interface.
+The colors are read each time the box is painted, so they follow a palette change with no second call. As in §14 and §15, set a dark palette on the application, not on the window. `LargeIndicatorStyle` is exported for a host that wants the style object itself — to hand to a widget `apply_checkboxes()` does not cover, say — but the applier is the interface.
 
 Where a check box is the wrong *shape* rather than the wrong size — an on/off setting the app wants to state loudly — `ToggleSwitch` (§11) is the other answer.
 
@@ -448,3 +467,77 @@ Everything else is the shared look, not an argument: `DIVIDER_BORDER`, the paddi
 - **Offscreen Fusion never lets a disabled item become the active one** (`SH_Menu_AllowActiveAndDisabled` answers 0), so a test that hovers a disabled item and checks it is not highlighted passes without testing anything. The test gives its menu a parented `QProxyStyle` answering 1, and asserts the disabled action really is active before looking at the pixels.
 
 The checks above — one line, not two; a hovered disabled item left alone; one gray separator line — fail when the rule they guard is taken out.
+
+---
+
+## 15. Text fields
+
+Under Fusion on a dark palette, a text field is filled with `Base`, which is darker than the window, and edged in near-black, so it is hard to see where the field is. `text_field_style()` returns a Qt stylesheet with a lighter fill and the menus' light gray edge, and `apply_text_fields()` puts it on the fields:
+
+```python
+from windowchrome import apply_text_fields
+
+apply_text_fields(self.name_edit, self.path_edit)             # follows the palette
+apply_text_fields(self.notes, base=field_background, highlight=HIGHLIGHT_BG)
+```
+
+Like §9–§14: nothing to call before or after the `QApplication`, no platform requirement, and opt-in per widget. It covers `QLineEdit`, `QPlainTextEdit` and `QTextEdit`; spin boxes and combo boxes are not covered.
+
+| Argument | Is | Default |
+|---|---|---|
+| `base` | the fill | `text_field_background()` |
+| `highlight` | the edge of the focused field | `palette(highlight)` |
+
+Both take a `QColor` or a string, as in §14. The edge (`DIVIDER_BORDER`), `TEXT_FIELD_PADDING` (`4px 6px`) and `TEXT_FIELD_RADIUS` (4px) are the shared look, not arguments.
+
+### Things that are deliberate
+
+- **The fill is mixed from the window and text colors on a dark theme**, `TEXT_FIELD_TINT` (0.12) of the way from one to the other. `QColor.lighter()` multiplies, so it would leave a black window's fields black. On a light theme the fill is the palette's `Base`, which already stands out.
+- **The focused edge is stated.** Styling the border takes the frame off native drawing, and the native focus ring goes with it. The focused edge is the same width, so nothing moves.
+- **No text color is set.** The palette's is right already, and setting one would replace the dimmed text of a disabled field. A disabled field also loses its fill.
+
+### What the stylesheet asks of a host
+
+- **Set a dark palette on the application, not on the window**, and before this call, for the reason in §14. The fill is worked out when `apply_text_fields()` runs, so an app that changes its palette while running calls it again.
+- **It replaces a stylesheet the field already had.** Set a font size and the like with `setFont()`.
+- **A multi-line field's wide scroll bars (§9) need the same fill as their `base`**, or the groove shows as a stripe: `apply_scrollbars(edit, text_field_background())`.
+
+---
+
+## 16. Buttons
+
+Left to Fusion, a push button is barely bigger than its text. `button_style()` returns a Qt stylesheet that gives it room, a rounded edge and a fill, and `apply_buttons()` puts it on the buttons:
+
+```python
+from windowchrome import BUTTON_PRIMARY, apply_buttons
+
+apply_buttons(self.browse, self.close)                  # ordinary buttons
+apply_buttons(button_box)                               # every button in a QDialogButtonBox
+apply_buttons(save, background=BUTTON_PRIMARY)          # the window's main action
+apply_buttons(message_box)                              # a QMessageBox, before exec()
+```
+
+Like §9–§15: nothing to call before or after the `QApplication`, no platform requirement, and opt-in. It is for `QPushButton`s; a flat, icon-only `QToolButton` is left as it is.
+
+| Argument | Is | Default |
+|---|---|---|
+| `background` | the fill, as a `QColor` or a color string | `BUTTON_NEUTRAL` |
+| `point_size` | the label's font size | the widget's own font |
+| `padding` | only for a button whose size is fixed, which passes `"0px"` | `BUTTON_PADDING` (`8px 20px`) |
+
+The fills are named for what a button does: `BUTTON_NEUTRAL` (`#5a5a5a`) is any ordinary button, `BUTTON_PRIMARY` (`#4a6f45`) the main action of a window, `BUTTON_DANGER` (`#8a3b36`) one that destroys something. An app can pass a color of its own, dark enough for the light label (`BUTTON_TEXT`).
+
+### Things that are deliberate
+
+- **There is one padding.** The apps had several (`8px 20px`, `8px 24px`, `5px 16px`, and none at all), which is what this section exists to end. `padding=` is not for a denser row: padding inside a fixed size squeezes the content, so a square button holding an icon or an ellipsis drops it, and nothing else should.
+- **The label is in the normal weight.** Bold was tried, and was too heavy across a whole row of buttons.
+- **It is a function, not a button class.** Qt makes the buttons of a `QDialogButtonBox` and a `QMessageBox` itself, so a subclass could never reach them.
+- **Every state is stated.** A fill takes the button off native drawing, and hover, pressed, disabled and focus feedback go with it. All of them are derived from the one background color.
+- **The edge marks the focused button and the default one** in the palette's `Highlight`, since the native ring is gone. A stylesheet cannot tell a click from the Tab key, so a button that takes focus when clicked keeps the edge until focus moves on.
+- **On a message box the sheet goes on the button box inside it**, not on the message box. That one is a framed window, and a window with a stylesheet stops passing its palette to its children (§13).
+- **One button of a box can differ.** Style the box, then call again with that button: a widget's own sheet wins over its parent's.
+
+### What the stylesheet asks of a host
+
+- **Measure after styling.** A button's `sizeHint()` grows, so code that matches a field's height to a button, or fixes a button's width, reads the hint after `apply_buttons()`.
+- **It replaces a stylesheet the button already had.**

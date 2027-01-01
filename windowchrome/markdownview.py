@@ -39,7 +39,7 @@ import re
 from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, Qt, QUrl
-from PyQt6.QtGui import QDesktopServices, QImage, QTextDocument
+from PyQt6.QtGui import QDesktopServices, QImage, QTextCursor, QTextDocument
 from PyQt6.QtWidgets import QTextBrowser, QWidget
 
 # What a relative link may open *in the view*. Anything else that exists on
@@ -270,6 +270,43 @@ class MarkdownView(QTextBrowser):
             self.verticalScrollBar().setValue(int(top))
             return True
         return False
+
+    # -- search -------------------------------------------------------------
+
+    def find_text(
+        self, text: str, *, backward: bool = False, restart: bool = False
+    ) -> bool:
+        """Select the next match for `text` and scroll to it. True if found.
+
+        The search goes on from the current match, or from the top with
+        `restart`, and wraps round at either end. Case is ignored. With no
+        match the selection is cleared and the view stays where it is.
+
+        The document is asked rather than `QTextEdit.find()`, which moves the
+        view's own cursor: wrapping round with that scrolls the view to the
+        end of the document even when there turns out to be nothing to find.
+        """
+        document = self.document()
+        flags = QTextDocument.FindFlag(0)
+        edge = QTextCursor(document)
+        if backward:
+            flags = QTextDocument.FindFlag.FindBackward
+            edge.movePosition(QTextCursor.MoveOperation.End)
+
+        start = edge if restart else self.textCursor()
+        match = document.find(text, start, flags)
+        if match.isNull():
+            match = document.find(text, edge, flags)
+        if match.isNull():
+            cursor = self.textCursor()
+            cursor.clearSelection()
+            bar = self.verticalScrollBar()
+            top = bar.value()
+            self.setTextCursor(cursor)  # which scrolls to the cursor
+            bar.setValue(top)
+            return False
+        self.setTextCursor(match)
+        return True
 
     # -- what Qt asks for ---------------------------------------------------
 
